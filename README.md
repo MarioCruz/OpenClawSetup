@@ -192,7 +192,7 @@ MaxAuthTries 3
 EOF
 ```
 
-> **Note**: `AllowTcpForwarding yes` is needed so you can SSH-tunnel into the OpenClaw gateway from your other Mac (see step 22).
+> **Note**: `AllowTcpForwarding yes` is needed so you can SSH-tunnel into the OpenClaw gateway from your other Mac (see step 24).
 
 ### Test and restart SSH:
 ```bash
@@ -222,7 +222,7 @@ OpenClaw uses these ports (all bound to **localhost** by default):
 | 18792 | CDP Relay | Browser extension bridge (gateway port + 3) |
 | 18800+ | Managed Browsers | One port per browser profile |
 
-> Since OpenClaw binds to 127.0.0.1, these ports are **not exposed** to the network. No firewall rules are needed for them. Access from your other Mac is done via SSH tunnel (see step 22).
+> Since OpenClaw binds to 127.0.0.1, these ports are **not exposed** to the network. No firewall rules are needed for them. Access from your other Mac is done via SSH tunnel (see step 24).
 
 ### Create firewall anchor file:
 ```bash
@@ -393,15 +393,95 @@ pnpm run build
 
 ---
 
-## 16. Configure Gateway Mode
+## 16. Run the Onboarding Wizard
 
+The onboarding wizard configures your LLM provider, model, authentication, and workspace in one step. It writes `~/.openclaw/openclaw.json` and bootstraps the workspace.
+
+### QuickStart mode (recommended for local):
 ```bash
-node dist/index.js config set gateway.mode local
+cd /opt/openclaw
+node dist/index.js onboard --install-daemon
 ```
+
+### Or run as the dedicated user:
+```bash
+sudo -u openclaw /opt/homebrew/bin/node /opt/openclaw/dist/index.js onboard --install-daemon
+```
+
+The wizard will prompt you for:
+
+| Prompt | What to enter | Notes |
+|--------|--------------|-------|
+| **Flow** | `quickstart` | Applies sensible defaults |
+| **Gateway port** | `18789` (default) | Press Enter to accept |
+| **Bind mode** | `loopback` | Keeps gateway on 127.0.0.1 only |
+| **Auth mode** | `token` (default) | Auto-generates a 48-char hex token |
+| **LLM provider** | `anthropic`, `ollama`, `openai`, etc. | Pick your provider |
+| **Model** | e.g. `claude-sonnet-4-5`, `llama3` | Your primary model |
+| **API key** | Your API key | Press Enter for Ollama (no key needed) |
+| **Channels** | Skip for now | Use `--skip-channels` if prompted |
+
+### For Anthropic (cloud):
+```bash
+# When prompted:
+# Provider: anthropic
+# Model: claude-sonnet-4-5 (or claude-opus-4-6)
+# API key: sk-ant-xxxxx (your Anthropic API key)
+```
+
+### For Ollama (fully local, no API key):
+```bash
+# Install Ollama first
+brew install ollama
+ollama pull llama3
+
+# When prompted during onboard:
+# Provider: ollama
+# Model: llama3
+# API key: (press Enter, none needed)
+# Ollama server: http://127.0.0.1:11434 (default)
+```
+
+### Useful onboard flags:
+```bash
+--flow quickstart      # Minimal prompts, sensible defaults
+--flow advanced        # Full control over every option
+--mode local           # Local gateway (default)
+--skip-channels        # Skip messaging platform setup
+--skip-skills          # Skip skills installation
+--accept-risk          # Skip security warning prompt
+--install-daemon       # Install as LaunchAgent automatically
+```
+
+### Verify the config was written:
+```bash
+cat ~/.openclaw/openclaw.json
+```
+
+**Expected structure:**
+```json
+{
+  "agents": {
+    "defaults": {
+      "workspace": "~/.openclaw/workspace",
+      "model": { "primary": "anthropic/claude-sonnet-4-5" }
+    }
+  },
+  "gateway": {
+    "port": 18789,
+    "bind": "loopback",
+    "auth": { "mode": "token", "token": "[auto-generated]" }
+  }
+}
+```
+
+> The wizard also creates workspace files: `IDENTITY.md`, `SOUL.md`, `TOOLS.md`, `AGENTS.md` in `~/.openclaw/workspace/`. See [AGENT_SETUP.md](AGENT_SETUP.md) for how to customize these.
 
 ---
 
 ## 17. Install OpenClaw Gateway as LaunchAgent
+
+> If you used `--install-daemon` during onboarding, the LaunchAgent is already installed. Skip to step 18.
 
 ```bash
 node dist/index.js gateway install
@@ -468,7 +548,49 @@ tail -f ~/.openclaw/logs/gateway.log   # Should show startup logs
 
 ---
 
-## 21. Post-Install Security Hardening
+## 21. Verify the Web UI
+
+### On the Mac Mini itself:
+Open a browser and go to:
+```
+http://localhost:18789/__openclaw__/canvas/
+```
+
+### From your M4 Mac (via SSH tunnel -- see step 24):
+```bash
+ssh -N -L 18789:127.0.0.1:18789 openclaw@192.168.6.41
+```
+Then open:
+```
+http://localhost:18789/__openclaw__/canvas/
+```
+
+You should see the OpenClaw login/canvas screen.
+
+---
+
+## 22. Full Verification Checklist
+
+| Component | Command | Expected Result |
+|-----------|---------|-----------------|
+| **Static IP** | System Settings > Network | `192.168.6.41` |
+| **Sleep prevention** | `pmset -g \| grep sleep` | `sleep 0` |
+| **Auto-login** | `sudo defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser` | `openclaw` |
+| **SSH** | `ssh openclaw@192.168.6.41` (from M4 Mac) | Connects without password |
+| **PF firewall** | `sudo pfctl -a com.openclaw -sr` | Shows block-all + SSH pass rule |
+| **Homebrew** | `brew --version` | Version number |
+| **Node.js** | `node -v` | `v22.x.x` |
+| **pnpm** | `pnpm -v` | Version number |
+| **OpenClaw version** | `cd /opt/openclaw && node dist/index.js --version` | `>= 2026.1.29` |
+| **Onboarding config** | `cat ~/.openclaw/openclaw.json` | JSON with provider, model, gateway |
+| **LaunchAgent** | `launchctl list \| grep openclaw` | Shows PID |
+| **Gateway port** | `lsof -iTCP:18789 -sTCP:LISTEN` | `127.0.0.1:18789` |
+| **Web UI** | Open `http://localhost:18789/__openclaw__/canvas/` | Canvas screen loads |
+| **Logs** | `tail -5 ~/.openclaw/logs/gateway.log` | Recent log entries, no errors |
+
+---
+
+## 23. Post-Install Security Hardening (More CVE's Coming)
 
 ### A. Verify you're on a patched version (CVE-2026-25253)
 
@@ -526,7 +648,7 @@ node dist/index.js config set logging.redactSensitive tools
 
 ---
 
-## 22. Accessing OpenClaw from Your M4 Mac (SSH Tunnel)
+## 24. Accessing OpenClaw from Your M4 Mac (SSH Tunnel)
 
 Since the gateway is bound to localhost on the Mac Mini, use an SSH tunnel to securely access it from your other Mac:
 
@@ -568,7 +690,8 @@ ssh -N openclaw-tunnel
 | `/opt/openclaw/` | OpenClaw installation directory |
 | `/opt/openclaw/dist/index.js` | Main executable |
 | `~/Library/LaunchAgents/ai.openclaw.gateway.plist` | LaunchAgent for autostart |
-| `~/.openclaw/config.json` | Configuration file |
+| `~/.openclaw/openclaw.json` | Main configuration (from onboarding) |
+| `~/.openclaw/workspace/` | Agent workspace (SOUL.md, AGENTS.md, etc.) |
 | `~/.openclaw/logs/gateway.log` | Gateway logs |
 | `~/.openclaw/logs/gateway.err.log` | Gateway error logs |
 | `/etc/ssh/sshd_config` | SSH server configuration |
@@ -598,9 +721,14 @@ node dist/index.js gateway stop            # Stop
 node dist/index.js gateway status          # Check status
 node dist/index.js gateway token rotate    # Rotate token
 
+# --- Onboarding ---
+node dist/index.js onboard --install-daemon  # First-time setup wizard
+node dist/index.js onboard --flow advanced   # Re-run with full options
+
 # --- Config ---
 node dist/index.js config get              # View config
 node dist/index.js config set gateway.mode local
+cat ~/.openclaw/openclaw.json              # View full onboarding config
 
 # --- LaunchAgent ---
 launchctl load -w ~/Library/LaunchAgents/ai.openclaw.gateway.plist
@@ -670,6 +798,20 @@ lsof -iTCP -sTCP:LISTEN | grep node
 
 # Update OpenClaw
 cd /opt/openclaw && git pull origin main && pnpm install --frozen-lockfile && pnpm run build
+
+# Gateway exits immediately (wrong node path or config error)
+cat ~/.openclaw/logs/gateway.err.log
+which node  # Compare with path in the plist
+
+# Model API key rejected
+cat ~/.openclaw/openclaw.json  # Verify provider and key match
+
+# Re-run onboarding to fix config
+cd /opt/openclaw && node dist/index.js onboard --flow advanced
+
+# controlToken crashes the gateway loop (known bug)
+# Do NOT put controlToken in openclaw.json
+# Use env var instead: CLAWDBOT_BROWSER_CONTROL_TOKEN
 ```
 
 ---
