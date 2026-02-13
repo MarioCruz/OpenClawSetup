@@ -21,9 +21,59 @@
 
 ---
 
-## 1. Initial Setup & User Creation
+## 1. Prevent Sleep & Server Power Settings
 
-### Create a dedicated user:
+> The Mac Mini must stay awake 24/7 to run the OpenClaw gateway. Configure both System Settings (GUI) and `pmset` (CLI).
+
+### A. System Settings (GUI)
+
+1. Open **System Settings** > **Energy Saver** (or **Battery** > **Options** on laptops)
+2. Set **Turn display off after** to **Never** (or a short time if headless -- the Mac stays awake either way with the settings below)
+3. Enable **Prevent automatic sleeping when the display is off**
+4. Enable **Wake for network access** (Wake on LAN)
+5. Enable **Start up automatically after a power failure**
+
+### B. Apply via pmset (CLI)
+
+```bash
+# Prevent system sleep entirely (0 = never)
+sudo pmset -a sleep 0
+
+# Prevent disk sleep
+sudo pmset -a disksleep 0
+
+# Prevent display sleep (set to 0 for never, or a few minutes if headless)
+sudo pmset -a displaysleep 0
+
+# Wake on network access (Wake on LAN)
+sudo pmset -a womp 1
+
+# Auto-restart after power failure
+sudo pmset -a autorestart 1
+
+# Auto-restart if the system freezes
+sudo pmset -a restoredefaults 0
+sudo pmset -a hibernatemode 0
+```
+
+### C. Verify settings:
+```bash
+pmset -g
+```
+
+**Expected key values:**
+```
+sleep          0
+disksleep      0
+displaysleep   0
+womp           1
+autorestart    1
+```
+
+---
+
+## 2. Create Dedicated User
+
 ```bash
 # Set username variable
 OPENCLAW_USER=openclaw
@@ -36,6 +86,10 @@ sudo dscl . -create /Users/$OPENCLAW_USER UniqueID "$(dscl . -list /Users Unique
 sudo dscl . -create /Users/$OPENCLAW_USER PrimaryGroupID 20
 sudo dscl . -create /Users/$OPENCLAW_USER NFSHomeDirectory /Users/$OPENCLAW_USER
 sudo createhomedir -c -u $OPENCLAW_USER
+
+# Set a password for the user (required for auto-login and sudo)
+sudo dscl . -passwd /Users/$OPENCLAW_USER
+# You'll be prompted to enter a password -- choose a strong one
 ```
 
 **Verify user:**
@@ -46,7 +100,55 @@ id openclaw
 
 ---
 
-## 2. SSH Key Setup (Key-Based Authentication)
+## 3. Enable Auto-Login for the openclaw User
+
+> Without auto-login, the Mac Mini will sit at the login screen after a reboot and the LaunchAgent won't start (LaunchAgents run per-user, only after login).
+
+### Via System Settings (GUI):
+
+1. Open **System Settings** > **Users & Groups**
+2. Click the **info (i)** button next to **Automatic login**
+3. Select the **openclaw** user
+4. Enter the user's password when prompted
+
+### Or via CLI:
+```bash
+# Enable auto-login for the openclaw user
+sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser openclaw
+```
+
+> **Note**: Auto-login requires FileVault to be **off**. If FileVault is on, you'll need to enter a password at boot regardless. For a headless server on a secure local network, disabling FileVault is a reasonable trade-off.
+
+### Verify auto-login is set:
+```bash
+sudo defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser
+# Should output: openclaw
+```
+
+---
+
+## 4. Enable Remote Login (SSH)
+
+> macOS has SSH **off** by default. You must enable it before any SSH steps will work.
+
+### Via System Settings (GUI):
+
+1. Open **System Settings** > **General** > **Sharing**
+2. Turn on **Remote Login**
+3. Under **Allow access for**, select **Only these users** and add the **openclaw** user
+
+### Or via CLI:
+```bash
+# Enable SSH server
+sudo systemsetup -setremotelogin on
+
+# Verify it's running
+sudo launchctl list | grep ssh
+```
+
+---
+
+## 5. SSH Key Setup (Key-Based Authentication)
 
 ### On your client Mac:
 ```bash
@@ -64,7 +166,7 @@ ssh openclaw@192.168.6.41  # Should work without a password
 
 ---
 
-## 3. SSH Server Hardening
+## 6. SSH Server Hardening
 
 ### Back up original config:
 ```bash
@@ -90,7 +192,7 @@ MaxAuthTries 3
 EOF
 ```
 
-> **Note**: `AllowTcpForwarding yes` is needed so you can SSH-tunnel into the OpenClaw gateway from your other Mac (see step 17).
+> **Note**: `AllowTcpForwarding yes` is needed so you can SSH-tunnel into the OpenClaw gateway from your other Mac (see step 22).
 
 ### Test and restart SSH:
 ```bash
@@ -107,7 +209,7 @@ sudo launchctl list | grep ssh
 
 ---
 
-## 4. Firewall Configuration (PF - Packet Filter)
+## 7. Firewall Configuration (PF - Packet Filter)
 
 ### OpenClaw Port Reference
 
@@ -120,7 +222,7 @@ OpenClaw uses these ports (all bound to **localhost** by default):
 | 18792 | CDP Relay | Browser extension bridge (gateway port + 3) |
 | 18800+ | Managed Browsers | One port per browser profile |
 
-> Since OpenClaw binds to 127.0.0.1, these ports are **not exposed** to the network. No firewall rules are needed for them. Access from your other Mac is done via SSH tunnel (see step 17).
+> Since OpenClaw binds to 127.0.0.1, these ports are **not exposed** to the network. No firewall rules are needed for them. Access from your other Mac is done via SSH tunnel (see step 22).
 
 ### Create firewall anchor file:
 ```bash
@@ -188,11 +290,16 @@ pass in inet proto tcp from 192.168.0.0/16 to any port = 22
 
 ---
 
-## 5. Security Status Summary
+## 8. Security Status Summary
 
 | Feature | Status | Details |
 |---------|--------|---------|
 | **Static IP** | Set | `192.168.6.41` via System Settings |
+| **Sleep Prevention** | Disabled | pmset sleep/disksleep/displaysleep = 0 |
+| **Wake on LAN** | Enabled | pmset womp = 1 |
+| **Auto-Restart** | Enabled | Restarts after power failure or freeze |
+| **Auto-Login** | Enabled | openclaw user logs in at boot |
+| **Remote Login** | Enabled | SSH server active |
 | **SSH Authentication** | Keys Only | Password auth disabled |
 | **SSH Access** | Internal Only | Restricted to 192.168.0.0/16 |
 | **SSH Encryption** | Strong Crypto | Modern algorithms only |
@@ -205,7 +312,26 @@ pass in inet proto tcp from 192.168.0.0/16 to any port = 22
 
 ---
 
-## 6. Install Node.js v22 via Homebrew
+## 9. Install Homebrew
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+After install, follow the instructions to add Homebrew to your PATH:
+```bash
+echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
+eval "$(/opt/homebrew/bin/brew shellenv)"
+```
+
+**Verify:**
+```bash
+brew --version
+```
+
+---
+
+## 10. Install Node.js v22 via Homebrew
 
 ```bash
 # Install Node.js v22
@@ -221,7 +347,7 @@ npm -v    # Output: 10.x.x
 
 ---
 
-## 7. Install pnpm Globally
+## 11. Install pnpm Globally
 
 ```bash
 npm install -g pnpm
@@ -232,7 +358,7 @@ pnpm -v
 
 ---
 
-## 8. Create /opt/openclaw Directory
+## 12. Create /opt/openclaw Directory
 
 ```bash
 sudo mkdir -p /opt/openclaw
@@ -242,7 +368,7 @@ cd /opt/openclaw
 
 ---
 
-## 9. Clone OpenClaw Repository
+## 13. Clone OpenClaw Repository
 
 ```bash
 git clone https://github.com/openclaw/openclaw.git .
@@ -251,7 +377,7 @@ ls -la
 
 ---
 
-## 10. Install Dependencies
+## 14. Install Dependencies
 
 ```bash
 pnpm install --frozen-lockfile
@@ -259,7 +385,7 @@ pnpm install --frozen-lockfile
 
 ---
 
-## 11. Build OpenClaw
+## 15. Build OpenClaw
 
 ```bash
 pnpm run build
@@ -267,7 +393,7 @@ pnpm run build
 
 ---
 
-## 12. Configure Gateway Mode
+## 16. Configure Gateway Mode
 
 ```bash
 node dist/index.js config set gateway.mode local
@@ -275,7 +401,7 @@ node dist/index.js config set gateway.mode local
 
 ---
 
-## 13. Install OpenClaw Gateway as LaunchAgent
+## 17. Install OpenClaw Gateway as LaunchAgent
 
 ```bash
 node dist/index.js gateway install
@@ -300,7 +426,7 @@ plutil -lint ~/Library/LaunchAgents/ai.openclaw.gateway.plist
 
 ---
 
-## 14. Start the Gateway
+## 18. Start the Gateway
 
 ### Option A - Via LaunchAgent (recommended for production):
 ```bash
@@ -317,7 +443,7 @@ node dist/index.js gateway --port 18789
 
 ---
 
-## 15. Verify Gateway is Running
+## 19. Verify Gateway is Running
 
 ```bash
 # Check LaunchAgent status
@@ -332,7 +458,7 @@ node dist/index.js gateway status
 
 ---
 
-## 16. Test Autoload After Reboot
+## 20. Test Autoload After Reboot
 
 ```bash
 # After rebooting your Mac Mini, verify:
@@ -342,7 +468,7 @@ tail -f ~/.openclaw/logs/gateway.log   # Should show startup logs
 
 ---
 
-## 17. Post-Install Security Hardening
+## 21. Post-Install Security Hardening
 
 ### A. Verify you're on a patched version (CVE-2026-25253)
 
@@ -400,7 +526,7 @@ node dist/index.js config set logging.redactSensitive tools
 
 ---
 
-## 18. Accessing OpenClaw from Your M4 Mac (SSH Tunnel)
+## 22. Accessing OpenClaw from Your M4 Mac (SSH Tunnel)
 
 Since the gateway is bound to localhost on the Mac Mini, use an SSH tunnel to securely access it from your other Mac:
 
@@ -497,6 +623,11 @@ sudo pfctl -f /etc/pf.conf
 
 # --- SSH Tunnel (from M4 Mac) ---
 ssh -N -L 18789:127.0.0.1:18789 openclaw@192.168.6.41
+
+# --- Power/Sleep ---
+pmset -g                                   # View current power settings
+sudo pmset -a sleep 0                      # Prevent sleep
+sudo pmset -a womp 1                       # Wake on LAN
 
 # --- Security Checks ---
 lsof -iTCP:18789 -sTCP:LISTEN             # Verify localhost binding
