@@ -11,7 +11,7 @@
 3. Go to the **TCP/IP** tab
 4. Change **Configure IPv4** to **Manually**
 5. Set the following:
-   - **IP Address**: `192.168.6.41`
+   - **IP Address**: `192.168.6.41` your IP
    - **Subnet Mask**: `255.255.255.0`
    - **Router**: `192.168.6.1` (your gateway/router IP)
 6. Go to the **DNS** tab and add your DNS servers (e.g. `1.1.1.1`, `8.8.8.8`)
